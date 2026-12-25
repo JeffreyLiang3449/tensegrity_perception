@@ -5,7 +5,7 @@ import json
 import sys
 import os
 import pyrealsense2 as rs
-import rospkg
+from ament_index_python.packages import get_package_share_directory
 
 if len(sys.argv) != 2:
         print("Usage: python hsv_filter_tuner.py <trialname>")
@@ -24,7 +24,7 @@ except:
     print("Visualization will be disabled.")
     visualization = False
 
-package_path = rospkg.RosPack().get_path('tensegrity_perception')
+package_path = get_package_share_directory('tensegrity_perception')
 data_cfg_path = os.path.join(package_path,'configs/data_cfg.json')
 test_images_path = os.path.join(package_path,'../../data/',sys.argv[1],'color')
 

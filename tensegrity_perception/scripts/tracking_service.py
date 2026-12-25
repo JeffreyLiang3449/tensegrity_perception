@@ -27,8 +27,9 @@ from easydict import EasyDict
 from perception_utils import create_pcd, plane_detection_ransac, plane_detection_o3d
 
 # ROS library
-import rospy
-import rospkg
+import rclpy
+from rclpy.node import Node
+from ament_index_python.packages import get_package_share_directory
 import message_filters
 from cv_bridge import CvBridge
 from sensor_msgs.msg import Image
@@ -36,9 +37,9 @@ from geometry_msgs.msg import Pose
 # =============================== Untested ==================================
 from tensegrity.msg import SensorsStamped, TensegrityStamped
 # ===========================================================================
-from tensegrity_perception.srv import InitTracker, InitTrackerRequest, InitTrackerResponse
-from tensegrity_perception.srv import GetPose, GetPoseRequest, GetPoseResponse
-from tensegrity_perception.srv import GetBarHeight, GetBarHeightRequest, GetBarHeightResponse
+from tensegrity_perception.srv import InitTracker
+from tensegrity_perception.srv import GetPose
+from tensegrity_perception.srv import GetBarHeight
 
 from numba import njit, prange
 

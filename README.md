@@ -1,5 +1,5 @@
 # tensegrity_perception
-This is the official repository for the paper "6N-DoF Pose Tracking for Tensegrity Robot". [Paper Link](https://arxiv.org/abs/2205.14764)
+This is the unofficial repository for the paper "6N-DoF Pose Tracking for Tensegrity Robot". [Paper Link](https://arxiv.org/abs/2205.14764), edited by a student at Swarthmore College to port the original ROS 1 code to ROS 2. For the original repository, please visit https://github.com/shiyoung77/tensegrity_perception/tree/ros.
 
 This paper has been presented at the International Symposium on Robotics Research. [(ISRR 2022)](https://h2t-projects.webarchiv.kit.edu/ISRR2022/)
 

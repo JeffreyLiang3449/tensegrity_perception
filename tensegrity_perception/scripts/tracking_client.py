@@ -7,12 +7,12 @@ import numpy as np
 import cv2
 from scipy.spatial.transform import Rotation
 
-import rospy
-import rosgraph
+import rclpy
+from rclpy.node import Node
 import cv_bridge
 from std_msgs.msg import Float64MultiArray
-from tensegrity_perception.srv import InitTracker, InitTrackerRequest, InitTrackerResponse
-from tensegrity_perception.srv import GetPose, GetPoseRequest, GetPoseResponse
+from tensegrity_perception.srv import InitTracker
+from tensegrity_perception.srv import GetPose
 
 
 def init_tracker(rgb_im: np.ndarray, depth_im: np.ndarray, cable_lengths: np.ndarray):
@@ -22,24 +22,29 @@ def init_tracker(rgb_im: np.ndarray, depth_im: np.ndarray, cable_lengths: np.nda
     cable_length_msg = Float64MultiArray()
     cable_length_msg.data = cable_lengths.tolist()
 
-    request = InitTrackerRequest()
+    request = InitTracker.Request()
     request.rgb_im = rgb_msg
     request.depth_im = depth_msg
     request.cable_lengths = cable_length_msg
 
     service_name = "init_tracker"
-    rospy.loginfo(f"Waiting for {service_name} service...")
-    rospy.wait_for_service(service_name)
-    rospy.loginfo(f"Found {service_name} service.")
-    try:
-        init_tracker_srv = rospy.ServiceProxy(service_name, InitTracker)
-        rospy.loginfo("Request sent. Waiting for response...")
-        response: InitTrackerResponse = init_tracker_srv(request)
-        rospy.loginfo(f"Got response. Request success: {response.success}")
-        return response.success
-    except rospy.ServiceException as e:
-        rospy.loginfo(f"Service call failed: {e}")
-    return False
+    while not self.init_tracker_cli.wait_for_service(timeout_sec=1.0):
+        self.get_logger().info(f"Waiting for {service_name} service...")
+    self.get_logger().info(f"Found {service_name} service.")
+    future = self.init_tracker_cli.call_async(request)
+    self.get_logger().info("Request sent. Waiting for response...")
+    response_success = False
+
+    def init_tracker_callback(future):
+        self.get_logger().info(f"Got response. Request success: {response.success}")
+        try:
+            response = future.result()
+            response_success = response.success
+        except Exception as e:
+            self.get_logger().info(f"Service call failed: {e}")
+    
+    future.add_done_callback(init_tracker_callback)
+    return response_success
 
 
 def get_pose():
