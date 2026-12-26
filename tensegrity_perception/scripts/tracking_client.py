@@ -9,74 +9,75 @@ from scipy.spatial.transform import Rotation
 
 import rclpy
 from rclpy.node import Node
+from rclpy.task import Future
 import cv_bridge
 from std_msgs.msg import Float64MultiArray
 from tensegrity_perception.srv import InitTracker
 from tensegrity_perception.srv import GetPose
 
+class TrackingClient(Node):
+    def __init__(self):
+        super.__init__('tracking_client')
 
-def init_tracker(rgb_im: np.ndarray, depth_im: np.ndarray, cable_lengths: np.ndarray):
-    bridge = cv_bridge.CvBridge()
-    rgb_msg = bridge.cv2_to_imgmsg(rgb_im, encoding="rgb8")
-    depth_msg = bridge.cv2_to_imgmsg(depth_im, encoding="mono16")
-    cable_length_msg = Float64MultiArray()
-    cable_length_msg.data = cable_lengths.tolist()
+    def init_tracker(self, rgb_im: np.ndarray, depth_im: np.ndarray, cable_lengths: np.ndarray):
+        bridge = cv_bridge.CvBridge()
+        rgb_msg = bridge.cv2_to_imgmsg(rgb_im, encoding="rgb8")
+        depth_msg = bridge.cv2_to_imgmsg(depth_im, encoding="mono16")
+        cable_length_msg = Float64MultiArray()
+        cable_length_msg.data = cable_lengths.tolist()
 
-    request = InitTracker.Request()
-    request.rgb_im = rgb_msg
-    request.depth_im = depth_msg
-    request.cable_lengths = cable_length_msg
+        request = InitTracker.Request()
+        request.rgb_im = rgb_msg
+        request.depth_im = depth_msg
+        request.cable_lengths = cable_length_msg
 
-    service_name = "init_tracker"
-    while not self.init_tracker_cli.wait_for_service(timeout_sec=1.0):
-        self.get_logger().info(f"Waiting for {service_name} service...")
-    self.get_logger().info(f"Found {service_name} service.")
-    future = self.init_tracker_cli.call_async(request)
-    self.get_logger().info("Request sent. Waiting for response...")
-    response_success = False
-
-    def init_tracker_callback(future):
-        self.get_logger().info(f"Got response. Request success: {response.success}")
+        service_name = "init_tracker"
+        while not self.init_tracker_cli.wait_for_service(timeout_sec=1.0):
+            self.get_logger().info(f"Waiting for {service_name} service...")
+        self.get_logger().info(f"Found {service_name} service.")
         try:
-            response = future.result()
-            response_success = response.success
+            self.get_logger().info("Request sent. Waiting for response...")
+            response = self.init_tracker_cli.call(request, timeout_sec=5.0)
+            self.get_logger().info(f"Got response. Request success: {response.success}")
+
+            return response.success
+        except TimeoutError:
+            self.get_logger().error('Service call timed out')
+            return False
+
         except Exception as e:
-            self.get_logger().info(f"Service call failed: {e}")
-    
-    future.add_done_callback(init_tracker_callback)
-    return response_success
+            self.get_logger().error(f'Service call failed: {e}')
+            return False
 
-
-def get_pose():
-    service_name = "get_pose"
-    rospy.loginfo(f"Waiting for {service_name} service...")
-    rospy.wait_for_service(service_name)
-    rospy.loginfo(f"Found {service_name} service.")
-    poses = []
-    try:
-        request = GetPoseRequest()
-        get_pose_srv = rospy.ServiceProxy(service_name, GetPose)
-        rospy.loginfo("Request sent. Waiting for response...")
-        response: GetPoseResponse = get_pose_srv(request)
-        rospy.loginfo(f"Got response. Request success: {response.success}")
-        if response.success:
-            for pose in response.poses:
-                T = np.eye(4)
-                T[:3, 3] = [pose.position.x, pose.position.y, pose.position.z]
-                T[:3, :3] = Rotation.from_quat([pose.orientation.x, pose.orientation.y, pose.orientation.z,
-                                                pose.orientation.w]).as_matrix()
-                poses.append(T)
-    except rospy.ServiceException as e:
-        rospy.loginfo(f"Service call failed: {e}")
-    return poses
+    def get_pose(self):
+        service_name = "get_pose"
+        while not self.init_tracker_cli.wait_for_service(timeout_sec=1.0):
+            self.get_logger().info(f"Waiting for {service_name} service...")
+        self.get_logger().info(f"Found {service_name} service.")
+        poses = []
+        try:
+            request = GetPose.Request()
+            self.get_logger().info("Request sent. Waiting for response...")
+            response = self.init_tracker_cli.call(request)
+            self.get_logger().info(f"Got response. Request success: {response.success}")
+            if response.success:
+                for pose in response.poses:
+                    T = np.eye(4)
+                    T[:3, 3] = [pose.position.x, pose.position.y, pose.position.z]
+                    T[:3, :3] = Rotation.from_quat([pose.orientation.x, pose.orientation.y, pose.orientation.z,
+                                                    pose.orientation.w]).as_matrix()
+                    poses.append(T)
+        except TimeoutError:
+            self.get_logger().error('Service call timed out')
+        except Exception as e:
+            self.get_logger().error(f"Service call failed: {e}")
+        finally:
+            return poses
 
 
 def main():
-    if not rosgraph.is_master_online():
-        print("roscore is not running! Run roscore first!")
-        exit(0)
-
-    rospy.init_node("tracking_client", anonymous=True)
+    rclpy.init()
+    tc = TrackingClient()
 
     dataset ="/home/willjohnson/catkin_ws/src/tensegrity/src/tensegrity_perception/dataset"
     video = 'pebbles9'
@@ -94,8 +95,8 @@ def main():
     for key, sensor_data in info['sensors'].items():
         cable_lengths[int(key)] = sensor_data['length']
 
-    init_tracker(rgb_im, depth_im, cable_lengths)
-    poses = get_pose()
+    tc.init_tracker(rgb_im, depth_im, cable_lengths)
+    poses = tc.get_pose()
     print(poses)
 
 

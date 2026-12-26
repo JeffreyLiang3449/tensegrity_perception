@@ -29,6 +29,9 @@ from perception_utils import create_pcd, plane_detection_ransac, plane_detection
 # ROS library
 import rclpy
 from rclpy.node import Node
+from rclpy.executors import MultiThreadedExecutor
+from rcl_interfaces.srv import GetParameters, ListParameters
+from rclpy.parameter import parameter_value_to_python
 from ament_index_python.packages import get_package_share_directory
 import message_filters
 from cv_bridge import CvBridge
@@ -44,7 +47,7 @@ from tensegrity_perception.srv import GetBarHeight
 from numba import njit, prange
 
 
-class Tracker:
+class Tracker(Node):
     ColorDict = {
         "red": [255, 0, 0],
         "green": [0, 255, 0],
@@ -52,6 +55,7 @@ class Tracker:
     }
 
     def __init__(self, cfg, data_cfg, rod_pcd=None, rod_mesh=None, endcap_meshes=None):
+        super.__init__('tracking_service')
         self.cfg = cfg
         self.data_cfg = data_cfg
         pprint.pprint(self.data_cfg)
@@ -106,9 +110,9 @@ class Tracker:
         self.init_tracker_srv_name = 'init_tracker'
         self.get_pose_srv_name = 'get_pose'
         self.get_bar_height_srv_name = 'get_bar_height'
-        self.init_tracker_srv = rospy.Service(self.init_tracker_srv_name, InitTracker, self.initialize_tracker)
-        self.get_pose_srv = rospy.Service(self.get_pose_srv_name, GetPose, self.get_current_state)
-        self.get_bar_height_srv = rospy.Service(self.get_bar_height_srv_name, GetBarHeight, self.get_bar_height)
+        self.init_tracker_srv = self.create_service(InitTracker, self.init_tracker_srv_name, self.initialize_tracker)
+        self.get_pose_srv = self.create_service(GetPose, self.get_pose_srv_name, self.get_current_state)
+        self.get_bar_height_srv = self.create_service(GetBarHeight, self.get_bar_height_srv_name, self.get_bar_height)
 
         # ros subscriber
         # =============================== Untested ==================================
@@ -127,11 +131,11 @@ class Tracker:
         # self.perception_topic = "/tracking_images"
         self.trajectory_topic = "/trajectory_images"
         # self.perception_pub = rospy.Publisher(self.perception_topic, Image, queue_size=10)
-        self.trajectory_pub = rospy.Publisher(self.trajectory_topic, Image, queue_size=10)
+        self.trajectory_pub = self.create_publisher(Image, self.trajectory_topic, 10)
         self.latest_bar_height = 0
 
         # saving data
-        data_path = os.path.join(rospkg.RosPack().get_path('tensegrity_perception'),'../../data/')
+        data_path = os.path.join(get_package_share_directory('tensegrity_perception'),'../../data/')
         self.output_dir = data_path + datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
         self.color_dir = os.path.join(self.output_dir, 'color')
         self.depth_dir = os.path.join(self.output_dir, 'depth')
@@ -150,10 +154,9 @@ class Tracker:
         self.depth_im = None
         self.initialized = False
 
-    def get_current_state(self, req: GetPoseRequest):
+    def get_current_state(self, request, response):
         # may have data racing issue, not sure how to solve
-        rospy.loginfo(f"Received '{self.get_pose_srv_name}' service request.")
-        response = GetPoseResponse()
+        self.get_logger().info(f"Received '{self.get_pose_srv_name}' service request.")
         try:
             for color in self.data_cfg['end_cap_colors']:
                 u, v = self.data_cfg['color_to_rod'][color]
@@ -193,9 +196,8 @@ class Tracker:
         max_inlier_ratio = max_num_inliers / num_pts
         return height, max_inlier_ratio
 
-    def get_bar_height(self, req: GetBarHeightRequest):
-        rospy.loginfo(f"Received '{self.get_bar_height_srv_name}' service request.")
-        response = GetBarHeightResponse()
+    def get_bar_height(self, request, response):
+        self.get_logger().info(f"Received '{self.get_bar_height_srv_name}' service request.")
         try:
             response.success = True
             cam_intr = np.asarray(self.data_cfg['cam_intr'])
@@ -243,8 +245,8 @@ class Tracker:
             return response
         return response
 
-    def initialize_tracker(self, req: InitTrackerRequest):
-        rospy.loginfo(f"Received '{self.init_tracker_srv_name}' service request.")
+    def initialize_tracker(self, request, response):
+        self.get_logger().info(f"Received '{self.init_tracker_srv_name}' service request.")
         rgb_im = self.bridge.imgmsg_to_cv2(req.rgb_im, 'rgb8')
         depth_im = self.bridge.imgmsg_to_cv2(req.depth_im, 'mono16').astype(np.float32) / self.data_cfg['depth_scale']
         hsv_im = cv2.cvtColor(rgb_im, cv2.COLOR_RGB2HSV)
@@ -329,7 +331,6 @@ class Tracker:
             self.trajectory.append([x,y])
 
         self.initialized = True
-        response = InitTrackerResponse()
         response.success = True
         return response
     
@@ -1051,13 +1052,7 @@ class Tracker:
         bbox.min_bound = np.min(robot_pts, axis=0) - 0.05
         bbox.max_bound = np.max(robot_pts, axis=0) + 0.05
         scene_pcd = scene_pcd.crop(bbox)
-        return robot_pcd + scene_pcd
-
-    @staticmethod
-    def run():
-        rospy.loginfo("Tracking service started but not initialized yet.")
-        rospy.loginfo("Waiting for requests to initialize.")
-        rospy.spin()
+        return robot_pcd + scene_pcd        
 
     @njit
     def project_xyz_to_color(color_im, depth_im, xyz, cam_intr, color):
@@ -1101,18 +1096,45 @@ class Tracker:
 
 
 def main():
-    rospy.init_node("tracking_service")
+    rclpy.init()
 
-    model_params = [params for params in rospy.get_param_names() if params.startswith("/tracking_service")]
-    model_cfg = EasyDict({param.split('/')[-1]: rospy.get_param(param) for param in model_params})
+    temp_node = rclpy.create_node(
+        "_temp_inspector",
+        enable_rosout=False,
+        start_parameter_services=False,
+    )
+    if not "/tracking_service" in temp_node.get_node_names():
+        temp_node.get_logger().error('tracking service not available')
+        exit(0)
+    target = "/tracking_service"
+
+    list_cli = temp_node.create_client(ListParameters, f'{target}/list_parameters')
+    get_cli = temp_node.create_client(GetParameters, f'{target}/get_parameters')
+
+    if not list_cli.wait_for_service(
+        timeout_sec=5.0
+    ) or not get_cli.wait_for_service(timeout_sec=5.0):
+        raise RuntimeError(f'Parameter services on {target} unavailable')
+    
+    list_future = list_cli.call_async(ListParameters.Request())
+    rclpy.spin_until_future_complete(temp_node, list_future)
+    names = list_future.result().result.names
+
+    get_future = get_cli.call_async(GetParameters.Request(names=names))
+    rclpy.spin_until_future_complete(temp_node, get_future)
+    values = get_future.result().values
+    model_params = {name: parameter_value_to_python(val) for name, val in zip(names, values)}
+    model_cfg = EasyDict({param.split('.')[-1]: val for param, val in model_params.items()})
+
+    temp_node.destroy_node()
 
     # read data config
-    with open(rospy.get_param("data_cfg_file"), 'r') as fp:
+    with open(model_params["data_cfg_file"], 'r') as fp:
         data_cfg = json.load(fp)
 
-    rod_mesh_file = rospy.get_param("rod_mesh_file")
-    top_endcap_mesh_file = rospy.get_param("top_endcap_mesh_file")
-    bottom_endcap_mesh_file = rospy.get_param("bottom_endcap_mesh_file")
+    rod_mesh_file = model_params["rod_mesh_file"]
+    top_endcap_mesh_file = model_params["top_endcap_mesh_file"]
+    bottom_endcap_mesh_file = model_params["bottom_endcap_mesh_file"]
 
     assert os.path.exists(rod_mesh_file), f"{rod_mesh_file} doesn't exist!"
     assert os.path.exists(top_endcap_mesh_file), f"{top_endcap_mesh_file} doesn't exist!"
@@ -1136,7 +1158,9 @@ def main():
 
     # initialize tracker
     tracker = Tracker(model_cfg, data_cfg, rod_pcd, rod_mesh, [top_endcap_pcd, bottom_endcap_pcd])
-    tracker.run()
+    self.get_logger().info("Tracking service started but not initialized yet.")
+    self.get_logger().info("Waiting for requests to initialize.")
+    rclpy.spin(tracker)
 
 
 if __name__ == '__main__':
